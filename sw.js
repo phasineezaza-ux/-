@@ -24,14 +24,11 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
-
-  // ข้อมูลจาก Google Apps Script ให้ดึงจากเครือข่ายเสมอ ไม่แคชค่าเก่า
-  if (url.hostname.includes("script.google.com")) {
-    return;
-  }
+  if (url.hostname.includes("script.google.com")) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    fetch(event.request).catch(() => caches.match(event.request))
   );
 });
