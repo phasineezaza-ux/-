@@ -3,7 +3,6 @@ const API_URL = "https://script.google.com/macros/s/AKfycbzOBA9mcSagHYs-vfRofrS-
 const SET_TEMP = 90.0;
 const UPPER_LIMIT = 90.5;
 const LOWER_LIMIT = 89.5;
-
 const SENSORS = [
   "T111", "T112", "T113", "T114",
   "T121", "T122", "T123", "T124",
@@ -28,8 +27,7 @@ const LOG_PAGE_SIZE = 200;
 
 let logs = [];
 let currentRows = [];
-let selectedGroup = "ALL";
-let selectedSensor = "ALL";
+let selectedFilter = "ALL";
 let followLatest = true;
 let logLimit = LOG_PAGE_SIZE;
 let chartInstance = null;
@@ -41,6 +39,15 @@ const $ = (id) => document.getElementById(id);
 
 function isNormal(val) {
   return val >= LOWER_LIMIT && val <= UPPER_LIMIT;
+}
+
+function getActiveSensors() {
+  if (selectedFilter === "ALL") return SENSORS;
+  if (selectedFilter === "GROUP_T11") return ["T111", "T112", "T113", "T114"];
+  if (selectedFilter === "GROUP_T12") return ["T121", "T122", "T123", "T124"];
+  if (selectedFilter === "GROUP_T13") return ["T131", "T132", "T133", "T134"];
+  if (selectedFilter === "GROUP_T14") return ["T141", "T142", "T143", "T144"];
+  return [selectedFilter];
 }
 
 function formatDate(value) {
@@ -88,40 +95,6 @@ function setSyncStatus(state, text) {
   el.textContent = text;
 }
 
-function getAvailableSensors() {
-  const fromLogs = [...new Set(logs.map((r) => r.TempCode))];
-  const ordered = SENSORS.filter((c) => fromLogs.includes(c));
-  const extra = fromLogs.filter((c) => !SENSORS.includes(c)).sort();
-  return [...ordered, ...extra];
-}
-
-function getGroupSensors() {
-  const avail = getAvailableSensors();
-  const base = avail.length ? avail : SENSORS;
-  if (selectedGroup === "ALL") return base;
-  return base.filter((c) => c.startsWith(selectedGroup));
-}
-
-function getActiveSensors() {
-  const groupList = getGroupSensors();
-  if (selectedSensor !== "ALL" && groupList.includes(selectedSensor)) {
-    return [selectedSensor];
-  }
-  return groupList;
-}
-
-function renderSensorSelect() {
-  const select = $("sensorSelect");
-  const groupList = getGroupSensors();
-  if (selectedSensor !== "ALL" && !groupList.includes(selectedSensor)) {
-    selectedSensor = "ALL";
-  }
-
-  select.innerHTML =
-    `<option value="ALL">ทั้งหมดในกลุ่ม (${groupList.length})</option>` +
-    groupList.map((code) => `<option value="${code}" ${code === selectedSensor ? "selected" : ""}>${code}</option>`).join("");
-}
-
 function latestDate() {
   return logs.length ? logs[logs.length - 1]._date : "";
 }
@@ -131,7 +104,7 @@ function populateTimeInputs() {
     const hourSelect = $(`${prefix}Hour`);
     const minuteSelect = $(`${prefix}Minute`);
 
-    for (let hour = 0; hour < 24; hour++) {
+    for (let hour = 1; hour <= 24; hour++) {
       const option = document.createElement("option");
       option.value = String(hour).padStart(2, "0");
       option.textContent = String(hour).padStart(2, "0");
@@ -146,19 +119,27 @@ function populateTimeInputs() {
     }
   });
 
-  $("fromHour").value = "00";
+  $("fromHour").value = "01";
   $("fromMinute").value = "00";
-  $("toHour").value = "23";
-  $("toMinute").value = "59";
+  $("toHour").value = "24";
+  $("toMinute").value = "00";
 }
 
 function readRange() {
   const date = $("selectedDate").value;
   if (!date) return { from: "", to: "" };
 
+  const fromHour = Number($("fromHour").value);
+  const fromMinute = $("fromMinute").value;
+  const toHour = Number($("toHour").value);
+  const toMinute = $("toMinute").value;
+
+  const normalizedFromHour = fromHour === 24 ? 23 : fromHour;
+  const normalizedToHour = toHour === 24 ? 23 : toHour;
+
   return {
-    from: `${date} ${$("fromHour").value}:${$("fromMinute").value}:00`,
-    to: `${date} ${$("toHour").value}:${$("toMinute").value}:59`
+    from: `${date} ${String(normalizedFromHour).padStart(2, "0")}:${fromMinute}:00`,
+    to: `${date} ${String(normalizedToHour).padStart(2, "0")}:${toHour === 24 ? "59" : toMinute}:59`
   };
 }
 
@@ -198,9 +179,10 @@ function updateRangeSummary(rows, invalid) {
   if (invalid) {
     el.textContent = "เวลาเริ่มต้องไม่เกินเวลาสิ้นสุด";
   } else if (!rows.length) {
-    el.textContent = "ไม่มีข้อมูลในช่วงที่เลือก";
+    el.textContent = "ไม่มีข้อมูลในวันและเวลาที่เลือก";
   } else {
-    el.textContent = `${rows.length.toLocaleString()} แถว (${rows[0]._time.slice(0, 5)}–${rows[rows.length - 1]._time.slice(0, 5)})`;
+    el.textContent = `แสดง ${rows.length.toLocaleString()} รายการ ` +
+      `ตั้งแต่ ${rows[0]._time.slice(0, 5)} ถึง ${rows[rows.length - 1]._time.slice(0, 5)}`;
   }
 }
 
@@ -219,7 +201,7 @@ async function fetchLogs() {
       : [];
 
     if (!rows.length) {
-      setSyncStatus("error", "ไม่มีข้อมูล");
+      setSyncStatus("error", "ไม่พบข้อมูลใหม่");
       return;
     }
 
@@ -227,19 +209,18 @@ async function fetchLogs() {
     const last = rows[rows.length - 1];
     const signature = `${rows.length}|${last._key}|${last.TempCode}|${last.Value}`;
     if (signature === lastSignature) {
-      setSyncStatus("ok", "อัปเดตแล้ว");
+      setSyncStatus("ok", "อัปเดตล่าสุดสำเร็จ");
       return;
     }
     lastSignature = signature;
 
     logs = rows;
     if (followLatest) $("selectedDate").value = latestDate();
-    renderSensorSelect();
     renderAll(false);
-    setSyncStatus("ok", "อัปเดตแล้ว");
+    setSyncStatus("ok", "อัปเดตล่าสุดสำเร็จ");
   } catch (err) {
     console.error("ดึงข้อมูลไม่สำเร็จ:", err);
-    setSyncStatus("error", "เชื่อมต่อไม่ได้");
+    setSyncStatus("error", "เชื่อมต่อไม่สำเร็จ");
   } finally {
     clearTimeout(timeout);
     isFetching = false;
@@ -247,20 +228,20 @@ async function fetchLogs() {
 }
 
 function renderCards() {
-  const active = getActiveSensors();
-  const targetSet = new Set(active);
+  const activeSensors = getActiveSensors();
+  const activeSet = new Set(activeSensors);
   const latest = {};
   let found = 0;
 
-  for (let i = logs.length - 1; i >= 0 && found < active.length; i--) {
+  for (let i = logs.length - 1; i >= 0 && found < activeSensors.length; i--) {
     const row = logs[i];
-    if (targetSet.has(row.TempCode) && !latest[row.TempCode]) {
+    if (activeSet.has(row.TempCode) && !latest[row.TempCode]) {
       latest[row.TempCode] = row;
       found++;
     }
   }
 
-  $("sensorCards").innerHTML = active.filter((code) => latest[code]).map((code) => {
+  $("sensorCards").innerHTML = activeSensors.filter((code) => latest[code]).map((code) => {
     const row = latest[code];
     const ok = isNormal(row.Value);
     const rawDiff = Number((row.Value - SET_TEMP).toFixed(1));
@@ -269,16 +250,16 @@ function renderCards() {
       <div class="sensor-card ${ok ? "" : "alert"}">
         <div class="sensor-top">
           <span class="sensor-code">${code}</span>
-          <span class="status-pill ${ok ? "normal" : "alert"}">${ok ? "ปกติ" : "เกินเกณฑ์"}</span>
+          <span class="status-pill ${ok ? "normal" : "alert"}">${ok ? "Normal" : "Out of Range"}</span>
         </div>
         <div class="temp-main">${row.Value.toFixed(1)} °C</div>
-        <div class="temp-sub">ต่างจากเป้า ${sign} °C</div>
+        <div class="temp-sub">Set: ${SET_TEMP.toFixed(1)} °C | เบี่ยงเบน: ${sign} °C</div>
       </div>`;
   }).join("");
 
   if (logs.length) {
     const last = logs[logs.length - 1];
-    $("lastUpdate").textContent = `${last._date} ${last._time.slice(0, 5)}`;
+    $("lastUpdate").textContent = `อัปเดตล่าสุด: ${last._date} ${last._time}`;
   }
 }
 
@@ -303,14 +284,9 @@ function ensureChart() {
       maintainAspectRatio: false,
       animation: false,
       interaction: { mode: "index", intersect: false },
-      plugins: {
-        legend: {
-          labels: { boxWidth: 10, font: { size: 10 } }
-        }
-      },
       scales: {
-        x: { ticks: { autoSkip: true, maxTicksLimit: 8, maxRotation: 0, font: { size: 10 } } },
-        y: { ticks: { font: { size: 10 } } }
+        x: { ticks: { autoSkip: true, maxTicksLimit: 12, maxRotation: 0 } },
+        y: { title: { display: true, text: "อุณหภูมิ (°C)" } }
       }
     }
   });
@@ -351,7 +327,7 @@ function renderChart() {
       prevKey = r._key;
       keyIndex++;
       if (keyIndex % step === 0) {
-        labels.push(multiDay ? `${r._date.slice(5)} ${r._time.slice(0, 5)}` : r._time.slice(0, 5));
+        labels.push(multiDay ? `${r._date.slice(5)} ${r._time.slice(0, 5)}` : r._time);
       }
     }
     if (!sensorSet.has(r.TempCode)) return;
@@ -367,15 +343,15 @@ function renderChart() {
   });
 
   const size = labels.length;
-  const pointRadius = size > 80 ? 0 : 2.5;
+  const pointRadius = size > 80 ? 0 : 3;
   const datasets = activeSensors.map((code, idx) => {
     const color = SENSOR_COLORS[code] || PALETTE[idx % PALETTE.length];
     return {
-      label: code,
+      label: `${code} (Act)`,
       data: Array.from({ length: size }, (_, i) => series[code].value[i] ?? null),
       borderColor: color,
       backgroundColor: color,
-      borderWidth: 1.8,
+      borderWidth: 2,
       tension: 0.25,
       spanGaps: true,
       pointRadius,
@@ -393,9 +369,9 @@ function renderChart() {
     pointHoverRadius: 0
   });
   datasets.push(
-    line("บน 90.5", UPPER_LIMIT, "#dc2626", [5, 5], 1.4),
-    line("เป้า 90.0", SET_TEMP, "#16a34a", [], 1.4),
-    line("ล่าง 89.5", LOWER_LIMIT, "#ea580c", [5, 5], 1.4)
+    line("Upper Limit (90.5 °C)", UPPER_LIMIT, "#dc2626", [6, 6], 1.5),
+    line("Set Temp (90.0 °C)", SET_TEMP, "#16a34a", [], 1.5),
+    line("Lower Limit (89.5 °C)", LOWER_LIMIT, "#ea580c", [6, 6], 1.5)
   );
 
   const lo = Number.isFinite(minV) ? Math.min(89, Math.floor(minV * 2) / 2) : 89;
@@ -433,17 +409,17 @@ function renderSummaryTable() {
     return `
       <tr>
         <td><strong>${code}</strong></td>
-        <td>${SET_TEMP.toFixed(1)}</td>
-        <td>${avg.toFixed(2)}</td>
-        <td>${a.min.toFixed(1)}</td>
-        <td>${a.max.toFixed(1)}</td>
-        <td><span class="status-pill ${ok ? "normal" : "alert"}">${ok ? "ปกติ" : "เช็ก"}</span></td>
+        <td>${SET_TEMP.toFixed(1)} °C</td>
+        <td>${avg.toFixed(2)} °C</td>
+        <td>${a.min.toFixed(1)} °C</td>
+        <td>${a.max.toFixed(1)} °C</td>
+        <td><span class="status-pill ${ok ? "normal" : "alert"}">${ok ? "Normal" : "Check"}</span></td>
       </tr>`;
   });
 
   body.innerHTML = html.length
     ? html.join("")
-    : '<tr><td colspan="6" class="empty-cell">ไม่มีข้อมูล</td></tr>';
+    : '<tr><td colspan="6" class="empty-cell">ไม่มีข้อมูลในช่วงที่เลือก</td></tr>';
 }
 
 function renderLogTable() {
@@ -460,22 +436,24 @@ function renderLogTable() {
     const ok = isNormal(row.Value);
     html.push(`
       <tr>
-        <td>${row._date.slice(5)}</td>
+        <td>${row._date}</td>
         <td>${row._time}</td>
         <td><strong>${row.TempCode}</strong></td>
         <td>${row.Value.toFixed(1)}</td>
-        <td>${row.Unit ?? "°C"}</td>
-        <td><span class="status-pill ${ok ? "normal" : "alert"}">${ok ? "ปกติ" : "แจ้งเตือน"}</span></td>
+        <td>${row.Unit ?? ""}</td>
+        <td><span class="status-pill ${ok ? "normal" : "alert"}">${ok ? "Normal" : "Alert"}</span></td>
       </tr>`);
   }
 
   body.innerHTML = html.length
     ? html.join("")
-    : '<tr><td colspan="6" class="empty-cell">ไม่มีข้อมูล</td></tr>';
-  $("logCount").textContent = matches ? `${html.length}/${matches}` : "";
+    : '<tr><td colspan="6" class="empty-cell">ไม่มีข้อมูลในช่วงที่เลือก</td></tr>';
+  $("logCount").textContent = matches
+    ? `แสดง ${html.length.toLocaleString()} จาก ${matches.toLocaleString()} แถว (ใหม่สุดอยู่บน)`
+    : "";
   const rest = matches - html.length;
   moreBtn.hidden = rest <= 0;
-  moreBtn.textContent = `ดูเพิ่มอีก ${rest.toLocaleString()} แถว`;
+  moreBtn.textContent = `แสดงเพิ่ม (เหลืออีก ${rest.toLocaleString()} แถว)`;
 }
 
 function scheduleRender() {
@@ -497,22 +475,11 @@ $("selectedDate").addEventListener("change", (e) => {
   $(id).addEventListener("change", scheduleRender);
 });
 
-$("groupTabs").addEventListener("click", (e) => {
+$("sensorTabs").addEventListener("click", (e) => {
   if (!e.target.classList.contains("tab-btn")) return;
-  document.querySelectorAll("#groupTabs .tab-btn").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll("#sensorTabs .tab-btn").forEach((b) => b.classList.remove("active"));
   e.target.classList.add("active");
-  selectedGroup = e.target.dataset.group;
-  selectedSensor = "ALL";
-  logLimit = LOG_PAGE_SIZE;
-  renderSensorSelect();
-  renderCards();
-  renderChart();
-  renderSummaryTable();
-  renderLogTable();
-});
-
-$("sensorSelect").addEventListener("change", (e) => {
-  selectedSensor = e.target.value;
+  selectedFilter = e.target.dataset.code;
   logLimit = LOG_PAGE_SIZE;
   renderCards();
   renderChart();
@@ -526,11 +493,11 @@ $("logMore").addEventListener("click", () => {
 });
 
 populateTimeInputs();
-renderSensorSelect();
+
 fetchLogs();
 setInterval(() => {
   if (!document.hidden) fetchLogs();
 }, REFRESH_MS);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) fetchLogs();
-});
+});[cite: 16]
