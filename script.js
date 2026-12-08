@@ -3,22 +3,36 @@ const API_URL = "https://script.google.com/macros/s/AKfycbzOBA9mcSagHYs-vfRofrS-
 const SET_TEMP = 90.0;
 const UPPER_LIMIT = 90.5;
 const LOWER_LIMIT = 89.5;
-const SENSOR_PALETTE = ["#0f62fe", "#8a3ffc", "#007d79", "#d97706", "#c026d3", "#0891b2", "#4f46e5", "#65a30d"];
-const EXPECTED_GROUP_KEYS = ["T11", "T12", "T13", "T14"];
+
+const SENSORS = [
+  "T111", "T112", "T113", "T114",
+  "T121", "T122", "T123", "T124",
+  "T131", "T132", "T133", "T134",
+  "T141", "T142", "T143", "T144"
+];
+
+const PALETTE = [
+  "#0f62fe", "#8a3ffc", "#007d79", "#d97706",
+  "#db2777", "#2563eb", "#059669", "#ea580c",
+  "#7c3aed", "#0891b2", "#65a30d", "#dc2626",
+  "#4f46e5", "#0d9488", "#ca8a04", "#e11d48"
+];
+
+const SENSOR_COLORS = Object.fromEntries(
+  SENSORS.map((code, idx) => [code, PALETTE[idx % PALETTE.length]])
+);
 
 const REFRESH_MS = 30000;
 const MAX_CHART_POINTS = 500;
+const LOG_PAGE_SIZE = 200;
 
 let logs = [];
 let currentRows = [];
+let selectedGroup = "ALL";
 let selectedSensor = "ALL";
-let selectedGroup = "T11";
-let overviewGroup = "T11";
-let activeView = "overview";
-let sensorCodes = [];
-let sensorGroups = [];
 let followLatest = true;
-const chartInstances = {};
+let logLimit = LOG_PAGE_SIZE;
+let chartInstance = null;
 let lastSignature = "";
 let isFetching = false;
 let renderTimer = null;
@@ -27,11 +41,6 @@ const $ = (id) => document.getElementById(id);
 
 function isNormal(val) {
   return val >= LOWER_LIMIT && val <= UPPER_LIMIT;
-}
-
-function statusLabel(value) {
-  if (isNormal(value)) return "✓ ปกติ";
-  return value < LOWER_LIMIT ? "▼ ต่ำกว่าเกณฑ์" : "▲ สูงกว่าเกณฑ์";
 }
 
 function formatDate(value) {
@@ -64,12 +73,12 @@ function formatTime(value) {
 function normalizeRow(row) {
   const value = Number(row.Value);
   const date = formatDate(row.Date);
-  const tempCode = String(row.TempCode ?? "").trim();
   let time = formatTime(row.Time);
   if (time.length === 5) time += ":00";
-  if (!Number.isFinite(value) || !tempCode) return null;
+  const code = String(row.TempCode || "").trim();
+  if (!Number.isFinite(value) || !code) return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}:\d{2}$/.test(time)) return null;
-  return { ...row, TempCode: tempCode, Value: value, _date: date, _time: time, _key: `${date} ${time}` };
+  return { ...row, Value: value, TempCode: code, _date: date, _time: time, _key: `${date} ${time}` };
 }
 
 function setSyncStatus(state, text) {
@@ -79,40 +88,42 @@ function setSyncStatus(state, text) {
   el.textContent = text;
 }
 
+function getAvailableSensors() {
+  const fromLogs = [...new Set(logs.map((r) => r.TempCode))];
+  const ordered = SENSORS.filter((c) => fromLogs.includes(c));
+  const extra = fromLogs.filter((c) => !SENSORS.includes(c)).sort();
+  return [...ordered, ...extra];
+}
+
+function getGroupSensors() {
+  const avail = getAvailableSensors();
+  const base = avail.length ? avail : SENSORS;
+  if (selectedGroup === "ALL") return base;
+  return base.filter((c) => c.startsWith(selectedGroup));
+}
+
+function getActiveSensors() {
+  const groupList = getGroupSensors();
+  if (selectedSensor !== "ALL" && groupList.includes(selectedSensor)) {
+    return [selectedSensor];
+  }
+  return groupList;
+}
+
+function renderSensorSelect() {
+  const select = $("sensorSelect");
+  const groupList = getGroupSensors();
+  if (selectedSensor !== "ALL" && !groupList.includes(selectedSensor)) {
+    selectedSensor = "ALL";
+  }
+
+  select.innerHTML =
+    `<option value="ALL">ทั้งหมดในกลุ่ม (${groupList.length})</option>` +
+    groupList.map((code) => `<option value="${code}" ${code === selectedSensor ? "selected" : ""}>${code}</option>`).join("");
+}
+
 function latestDate() {
   return logs.length ? logs[logs.length - 1]._date : "";
-}
-
-function groupKeyForSensor(code) {
-  return /\d$/.test(code) ? code.slice(0, -1) : code;
-}
-
-function refreshSensorGroups() {
-  const grouped = new Map();
-  sensorCodes.forEach((code) => {
-    const key = groupKeyForSensor(code);
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key).push(code);
-  });
-  const keys = Array.from(new Set([...EXPECTED_GROUP_KEYS, ...grouped.keys()])).sort();
-  sensorGroups = keys.map((key) => {
-    const expected = EXPECTED_GROUP_KEYS.includes(key)
-      ? ["1", "2", "3", "4"].map((channel) => `${key}${channel}`)
-      : [];
-    const sensors = Array.from(new Set([...expected, ...(grouped.get(key) || [])])).sort();
-    return { key, sensors, leader: sensors.includes(`${key}1`) ? `${key}1` : sensors[0] };
-  });
-}
-
-function getSensorColor(code) {
-  const channel = Number(code.slice(-1));
-  const colorIndex = Number.isInteger(channel) && channel > 0 ? channel - 1 : 0;
-  return SENSOR_PALETTE[colorIndex % SENSOR_PALETTE.length];
-}
-
-function getGroupColor(key) {
-  const groupIndex = sensorGroups.findIndex((group) => group.key === key);
-  return SENSOR_PALETTE[Math.max(0, groupIndex) % SENSOR_PALETTE.length];
 }
 
 function populateTimeInputs() {
@@ -145,14 +156,9 @@ function readRange() {
   const date = $("selectedDate").value;
   if (!date) return { from: "", to: "" };
 
-  const fromHour = $("fromHour").value;
-  const fromMinute = $("fromMinute").value;
-  const toHour = $("toHour").value;
-  const toMinute = $("toMinute").value;
-
   return {
-    from: `${date} ${fromHour}:${fromMinute}:00`,
-    to: `${date} ${toHour}:${toMinute}:59`
+    from: `${date} ${$("fromHour").value}:${$("fromMinute").value}:00`,
+    to: `${date} ${$("toHour").value}:${$("toMinute").value}:59`
   };
 }
 
@@ -194,7 +200,7 @@ function updateRangeSummary(rows, invalid) {
   } else if (!rows.length) {
     el.textContent = "ไม่มีข้อมูลในช่วงที่เลือก";
   } else {
-    el.textContent = `${rows.length.toLocaleString()} รายการ (${rows[0]._time.slice(0, 5)}–${rows[rows.length - 1]._time.slice(0, 5)})`;
+    el.textContent = `${rows.length.toLocaleString()} แถว (${rows[0]._time.slice(0, 5)}–${rows[rows.length - 1]._time.slice(0, 5)})`;
   }
 }
 
@@ -227,15 +233,9 @@ async function fetchLogs() {
     lastSignature = signature;
 
     logs = rows;
-    sensorCodes = Array.from(new Set(rows.map((row) => String(row.TempCode).trim()).filter(Boolean))).sort();
-    refreshSensorGroups();
-    if (!sensorGroups.some((group) => group.key === selectedGroup)) selectedGroup = sensorGroups[0]?.key || "";
-    if (!sensorGroups.some((group) => group.key === overviewGroup)) overviewGroup = sensorGroups[0]?.key || "";
-    const currentGroup = sensorGroups.find((group) => group.key === selectedGroup);
-    if (currentGroup && selectedSensor !== "ALL" && !currentGroup.sensors.includes(selectedSensor)) selectedSensor = "ALL";
-    renderCards();
     if (followLatest) $("selectedDate").value = latestDate();
-    renderAll();
+    renderSensorSelect();
+    renderAll(false);
     setSyncStatus("ok", "อัปเดตแล้ว");
   } catch (err) {
     console.error("ดึงข้อมูลไม่สำเร็จ:", err);
@@ -247,90 +247,55 @@ async function fetchLogs() {
 }
 
 function renderCards() {
+  const active = getActiveSensors();
+  const targetSet = new Set(active);
   const latest = {};
-  logs.forEach((row) => {
-    latest[row.TempCode] = row;
-  });
+  let found = 0;
 
-  $("sensorCards").innerHTML = sensorGroups.map((group) => {
-    const row = latest[group.leader] || group.sensors.map((code) => latest[code]).find(Boolean);
-    const outOfRange = group.sensors.filter((code) => latest[code] && !isNormal(latest[code].Value));
-    const normalOthers = group.sensors.filter((code) => (!row || code !== row.TempCode) && latest[code] && isNormal(latest[code].Value)).length;
-    const ok = row && isNormal(row.Value);
-    const rawDiff = row ? Number((row.Value - SET_TEMP).toFixed(1)) : 0;
+  for (let i = logs.length - 1; i >= 0 && found < active.length; i--) {
+    const row = logs[i];
+    if (targetSet.has(row.TempCode) && !latest[row.TempCode]) {
+      latest[row.TempCode] = row;
+      found++;
+    }
+  }
+
+  $("sensorCards").innerHTML = active.filter((code) => latest[code]).map((code) => {
+    const row = latest[code];
+    const ok = isNormal(row.Value);
+    const rawDiff = Number((row.Value - SET_TEMP).toFixed(1));
     const sign = rawDiff > 0 ? `+${rawDiff.toFixed(1)}` : rawDiff.toFixed(1);
     return `
-      <a class="sensor-card group-card ${outOfRange.length ? "alert" : ""}"
-        href="#graphView" data-group="${group.key}" aria-label="ดูรายละเอียด ${group.leader}"
-        style="--sensor-color:${getGroupColor(group.key)}">
+      <div class="sensor-card ${ok ? "" : "alert"}">
         <div class="sensor-top">
-          <span class="sensor-code">${group.leader}</span>
-          <span class="status-pill ${row ? (ok ? "normal" : "alert") : "unknown"}">${row ? statusLabel(row.Value) : "ไม่มีข้อมูล"}</span>
+          <span class="sensor-code">${code}</span>
+          <span class="status-pill ${ok ? "normal" : "alert"}">${ok ? "ปกติ" : "เกินเกณฑ์"}</span>
         </div>
-        <div class="temp-main">${row ? `${row.Value.toFixed(1)} °C` : "— °C"}</div>
-        <div class="temp-sub">${row ? `ต่างจากเป้า ${sign} °C` : "ไม่มีข้อมูลจาก Google Sheets"}</div>
-        <p class="group-status ${outOfRange.length ? "alert-text" : ""}">
-          ${outOfRange.length ? `ในกลุ่มหลุดเกณฑ์: ${outOfRange.join(", ")}` : row ? `อีก ${normalOthers} จุดในกลุ่มปกติ` : "รอข้อมูลจุดวัดในกลุ่มนี้"}
-        </p>
-        <span class="detail-button">ดูรายละเอียด ›</span>
-      </a>`;
+        <div class="temp-main">${row.Value.toFixed(1)} °C</div>
+        <div class="temp-sub">ต่างจากเป้า ${sign} °C</div>
+      </div>`;
   }).join("");
 
-  const last = logs[logs.length - 1];
-  if (last) $("lastUpdate").textContent = `ข้อมูลล่าสุด ${last._date} ${last._time.slice(0, 5)}`;
-}
-
-function renderPageView() {
-  const isGraphs = activeView === "graphs";
-  $("overviewView").hidden = isGraphs;
-  $("graphView").hidden = !isGraphs;
-  $("pageTitle").textContent = isGraphs ? "กราฟ" : "อุณหภูมิห้องอบ";
-  document.querySelectorAll(".main-nav a").forEach((link) => {
-    link.classList.toggle("active", link.dataset.view === activeView);
-  });
-}
-
-function renderGroupTabs() {
-  const overviewTabs = $("overviewGroupTabs");
-  const graphGroupTabs = $("graphGroupTabs");
-  const graphSensorTabs = $("graphSensorTabs");
-  overviewTabs.innerHTML = sensorGroups.map((group) => `
-    <button type="button" class="group-tab ${group.key === overviewGroup ? "active" : ""}"
-      data-group="${group.key}" role="tab" aria-selected="${group.key === overviewGroup}">${group.key}x</button>`).join("");
-  graphGroupTabs.innerHTML = `
-    <button type="button" class="group-tab ${!selectedGroup ? "active" : ""}" data-group="ALL"
-      role="tab" aria-selected="${!selectedGroup}">ทั้งหมด</button>` +
-    sensorGroups.map((group) => `
-      <button type="button" class="group-tab ${group.key === selectedGroup ? "active" : ""}"
-        data-group="${group.key}" role="tab" aria-selected="${group.key === selectedGroup}">${group.key}x</button>`).join("");
-
-  const graphSensors = selectedGroup
-    ? sensorGroups.find((group) => group.key === selectedGroup)?.sensors ?? []
-    : Array.from(new Set(sensorGroups.flatMap((group) => group.sensors)));
-  if (!graphSensors.includes(selectedSensor)) selectedSensor = "ALL";
-  graphSensorTabs.innerHTML = `
-    <button type="button" class="group-tab ${selectedSensor === "ALL" ? "active" : ""}"
-      data-code="ALL" role="tab" aria-selected="${selectedSensor === "ALL"}">ทั้งหมด</button>` +
-    graphSensors.map((code) => `
-      <button type="button" class="group-tab ${code === selectedSensor ? "active" : ""}"
-        data-code="${code}" role="tab" aria-selected="${code === selectedSensor}">${code}</button>`).join("");
-}
-
-function renderAll() {
-  const { rows, invalid } = getRangeRows();
-  currentRows = rows;
-  renderPageView();
-  renderGroupTabs();
-  if (activeView === "graphs") {
-    updateRangeSummary(rows, invalid);
-    renderChart();
-  } else {
-    renderSummaryTable();
+  if (logs.length) {
+    const last = logs[logs.length - 1];
+    $("lastUpdate").textContent = `${last._date} ${last._time.slice(0, 5)}`;
   }
 }
 
-function ensureChart(canvas) {
-  return new Chart(canvas.getContext("2d"), {
+function renderAll(resetLog) {
+  const { rows, invalid } = getRangeRows();
+  currentRows = rows;
+  if (resetLog) logLimit = LOG_PAGE_SIZE;
+  updateRangeSummary(rows, invalid);
+  renderCards();
+  renderChart();
+  renderSummaryTable();
+  renderLogTable();
+}
+
+function ensureChart() {
+  if (chartInstance) return chartInstance;
+  chartInstance = new Chart($("tempChart").getContext("2d"), {
     type: "line",
     data: { labels: [], datasets: [] },
     options: {
@@ -340,30 +305,28 @@ function ensureChart(canvas) {
       interaction: { mode: "index", intersect: false },
       plugins: {
         legend: {
-          labels: { boxWidth: 12, font: { size: 11 } }
+          labels: { boxWidth: 10, font: { size: 10 } }
         }
       },
       scales: {
-        x: { grid: { color: "#eef2f7" }, ticks: { autoSkip: true, maxTicksLimit: 8, maxRotation: 0, font: { size: 10 } } },
-        y: { grid: { color: "#eef2f7" }, ticks: { font: { size: 10 } } }
+        x: { ticks: { autoSkip: true, maxTicksLimit: 8, maxRotation: 0, font: { size: 10 } } },
+        y: { ticks: { font: { size: 10 } } }
       }
     }
   });
+  return chartInstance;
 }
 
 function renderChart() {
   const rows = currentRows;
-  const scopedSensors = selectedGroup
-    ? sensorGroups.find((group) => group.key === selectedGroup)?.sensors ?? []
-    : Array.from(new Set(sensorGroups.flatMap((group) => group.sensors)));
-  const activeSensors = selectedSensor === "ALL" ? scopedSensors : [selectedSensor];
-  const activeSet = new Set(activeSensors);
-  const hasVisibleData = activeSensors.some((code) => rows.some((row) => row.TempCode === code));
-  $("noDataNote").hidden = hasVisibleData;
-  $("noDataNote").textContent = rows.length
-    ? "ไม่มีข้อมูลของจุดวัดในช่วงเวลาที่เลือก"
-    : "ไม่มีข้อมูลในช่วงเวลาที่เลือก";
-  const multiDay = rows.length > 0 && rows[0]._date !== rows[rows.length - 1]._date;
+  const activeSensors = getActiveSensors();
+  const hasData = rows.length > 0 && activeSensors.length > 0;
+  $("noDataNote").hidden = hasData;
+  $("chartWrapper").hidden = !hasData;
+  if (!hasData) return;
+
+  const sensorSet = new Set(activeSensors);
+  const multiDay = rows[0]._date !== rows[rows.length - 1]._date;
 
   let keyCount = 0;
   let prevKey = null;
@@ -376,106 +339,84 @@ function renderChart() {
   const step = Math.max(1, Math.ceil(keyCount / MAX_CHART_POINTS));
 
   const labels = [];
+  const series = {};
+  activeSensors.forEach((code) => { series[code] = { value: [], dev: [] }; });
   let keyIndex = -1;
   prevKey = null;
+  let minV = Infinity;
+  let maxV = -Infinity;
+
   rows.forEach((r) => {
     if (r._key !== prevKey) {
       prevKey = r._key;
       keyIndex++;
-      if (keyIndex % step === 0) labels.push(multiDay ? `${r._date.slice(5)} ${r._time.slice(0, 5)}` : r._time.slice(0, 5));
+      if (keyIndex % step === 0) {
+        labels.push(multiDay ? `${r._date.slice(5)} ${r._time.slice(0, 5)}` : r._time.slice(0, 5));
+      }
     }
+    if (!sensorSet.has(r.TempCode)) return;
+    const bucket = Math.floor(keyIndex / step);
+    const dev = Math.abs(r.Value - SET_TEMP);
+    const s = series[r.TempCode];
+    if (s.value[bucket] === undefined || dev > s.dev[bucket]) {
+      s.value[bucket] = r.Value;
+      s.dev[bucket] = dev;
+    }
+    if (r.Value < minV) minV = r.Value;
+    if (r.Value > maxV) maxV = r.Value;
   });
 
   const size = labels.length;
   const pointRadius = size > 80 ? 0 : 2.5;
-  const chartGrid = $("chartGrid");
-  const chartCodes = Array.from(new Set(sensorGroups.flatMap((group) => group.sensors)));
-  chartGrid.querySelectorAll(".chart-card").forEach((panel) => {
-    panel.hidden = !activeSet.has(panel.id.replace("chart-", ""));
+  const datasets = activeSensors.map((code, idx) => {
+    const color = SENSOR_COLORS[code] || PALETTE[idx % PALETTE.length];
+    return {
+      label: code,
+      data: Array.from({ length: size }, (_, i) => series[code].value[i] ?? null),
+      borderColor: color,
+      backgroundColor: color,
+      borderWidth: 1.8,
+      tension: 0.25,
+      spanGaps: true,
+      pointRadius,
+      pointHoverRadius: 4
+    };
   });
-  chartCodes.forEach((code) => {
-    let panel = $(`chart-${code}`);
-    if (!panel) {
-      panel = document.createElement("section");
-      panel.id = `chart-${code}`;
-      panel.className = "chart-card";
-      panel.innerHTML = `
-        <div class="chart-card-header">
-          <div>
-            <h3>${code}</h3>
-            <span class="chart-current"></span>
-          </div>
-          <span class="chart-status status-pill"></span>
-        </div>
-        <div class="chart-wrapper">
-          <canvas></canvas>
-          <div class="chart-empty" hidden>ไม่มีข้อมูลจาก Google Sheets</div>
-        </div>`;
-      chartGrid.appendChild(panel);
-    }
 
-    panel.hidden = !activeSet.has(code);
-    panel.style.setProperty("--sensor-color", getSensorColor(code));
-    const sensorRows = rows.filter((row) => row.TempCode === code);
-    const hasSensorData = sensorRows.length > 0;
-    const canvas = panel.querySelector("canvas");
-    canvas.hidden = !hasSensorData;
-    panel.querySelector(".chart-empty").hidden = hasSensorData;
-    const latest = sensorRows[sensorRows.length - 1];
-    panel.querySelector(".chart-current").textContent = latest ? `${latest.Value.toFixed(1)} °C` : "ไม่มีข้อมูล";
-    const status = panel.querySelector(".chart-status");
-    status.className = `chart-status status-pill ${latest ? (isNormal(latest.Value) ? "normal" : "alert") : "unknown"}`;
-    status.textContent = latest ? statusLabel(latest.Value) : "ไม่มีข้อมูล";
-    if (!chartInstances[code]) chartInstances[code] = ensureChart(canvas);
-
-    const values = new Array(size).fill(null);
-    const deviations = new Array(size).fill(-1);
-    let currentIndex = -1;
-    let currentKey = null;
-    let minV = Infinity;
-    let maxV = -Infinity;
-    rows.forEach((row) => {
-      if (row._key !== currentKey) {
-        currentKey = row._key;
-        currentIndex++;
-      }
-      if (row.TempCode !== code) return;
-      const bucket = Math.floor(currentIndex / step);
-      const deviation = Math.abs(row.Value - SET_TEMP);
-      if (deviation > deviations[bucket]) {
-        values[bucket] = row.Value;
-        deviations[bucket] = deviation;
-      }
-      minV = Math.min(minV, row.Value);
-      maxV = Math.max(maxV, row.Value);
-    });
-
-    const color = getSensorColor(code);
-    const datasets = hasSensorData ? [
-      { label: code, data: values, borderColor: color, backgroundColor: color, borderWidth: 2.4, tension: 0.25, spanGaps: true, pointRadius, pointHoverRadius: 4 },
-      { label: "บน 90.5", data: new Array(size).fill(UPPER_LIMIT), borderColor: "#c81e1e", borderDash: [6, 5], borderWidth: 1.4, pointRadius: 0 },
-      { label: "เป้า 90.0", data: new Array(size).fill(SET_TEMP), borderColor: "#15803d", borderWidth: 1.5, pointRadius: 0 },
-      { label: "ล่าง 89.5", data: new Array(size).fill(LOWER_LIMIT), borderColor: "#c2570c", borderDash: [6, 5], borderWidth: 1.4, pointRadius: 0 }
-    ] : [];
-    const lo = Number.isFinite(minV) ? Math.min(89, Math.floor(minV * 2) / 2) : 89;
-    const hi = Number.isFinite(maxV) ? Math.max(91, Math.ceil(maxV * 2) / 2) : 91;
-    const chart = chartInstances[code];
-    chart.data.labels = labels;
-    chart.data.datasets = datasets;
-    chart.options.scales.y.min = Math.max(80, lo);
-    chart.options.scales.y.max = Math.min(100, hi);
-    chart.update("none");
-    if (hasSensorData) chart.resize();
+  const line = (label, value, color, dash, width) => ({
+    label,
+    data: new Array(size).fill(value),
+    borderColor: color,
+    borderDash: dash,
+    borderWidth: width,
+    pointRadius: 0,
+    pointHoverRadius: 0
   });
+  datasets.push(
+    line("บน 90.5", UPPER_LIMIT, "#dc2626", [5, 5], 1.4),
+    line("เป้า 90.0", SET_TEMP, "#16a34a", [], 1.4),
+    line("ล่าง 89.5", LOWER_LIMIT, "#ea580c", [5, 5], 1.4)
+  );
+
+  const lo = Number.isFinite(minV) ? Math.min(89, Math.floor(minV * 2) / 2) : 89;
+  const hi = Number.isFinite(maxV) ? Math.max(91, Math.ceil(maxV * 2) / 2) : 91;
+
+  const chart = ensureChart();
+  chart.data.labels = labels;
+  chart.data.datasets = datasets;
+  chart.options.scales.y.min = Math.max(80, lo);
+  chart.options.scales.y.max = Math.min(100, hi);
+  chart.update("none");
 }
 
 function renderSummaryTable() {
   const body = $("summaryTableBody");
-  const visibleSensors = sensorGroups.find((group) => group.key === overviewGroup)?.sensors ?? [];
+  const activeSensors = getActiveSensors();
   const acc = {};
-  visibleSensors.forEach((code) => {
+  activeSensors.forEach((code) => {
     acc[code] = { n: 0, sum: 0, min: Infinity, max: -Infinity };
   });
+
   currentRows.forEach((r) => {
     const a = acc[r.TempCode];
     if (!a) return;
@@ -485,11 +426,10 @@ function renderSummaryTable() {
     if (r.Value > a.max) a.max = r.Value;
   });
 
-  const html = visibleSensors.filter((code) => acc[code] && acc[code].n > 0).map((code) => {
+  const html = activeSensors.filter((code) => acc[code].n > 0).map((code) => {
     const a = acc[code];
     const avg = a.sum / a.n;
     const ok = isNormal(avg);
-    const hasOutOfRange = currentRows.some((row) => row.TempCode === code && !isNormal(row.Value));
     return `
       <tr>
         <td><strong>${code}</strong></td>
@@ -497,17 +437,50 @@ function renderSummaryTable() {
         <td>${avg.toFixed(2)}</td>
         <td>${a.min.toFixed(1)}</td>
         <td>${a.max.toFixed(1)}</td>
-        <td>${ok ? "เฉลี่ยผ่าน" : "เฉลี่ยไม่ผ่าน"}${hasOutOfRange ? " · มีค่าหลุดกรอบ" : ""}</td>
+        <td><span class="status-pill ${ok ? "normal" : "alert"}">${ok ? "ปกติ" : "เช็ก"}</span></td>
       </tr>`;
   });
+
   body.innerHTML = html.length
     ? html.join("")
     : '<tr><td colspan="6" class="empty-cell">ไม่มีข้อมูล</td></tr>';
 }
 
+function renderLogTable() {
+  const body = $("logTableBody");
+  const moreBtn = $("logMore");
+  const activeSet = new Set(getActiveSensors());
+
+  const matches = currentRows.reduce((n, r) => n + (activeSet.has(r.TempCode) ? 1 : 0), 0);
+
+  const html = [];
+  for (let i = currentRows.length - 1; i >= 0 && html.length < logLimit; i--) {
+    const row = currentRows[i];
+    if (!activeSet.has(row.TempCode)) continue;
+    const ok = isNormal(row.Value);
+    html.push(`
+      <tr>
+        <td>${row._date.slice(5)}</td>
+        <td>${row._time}</td>
+        <td><strong>${row.TempCode}</strong></td>
+        <td>${row.Value.toFixed(1)}</td>
+        <td>${row.Unit ?? "°C"}</td>
+        <td><span class="status-pill ${ok ? "normal" : "alert"}">${ok ? "ปกติ" : "แจ้งเตือน"}</span></td>
+      </tr>`);
+  }
+
+  body.innerHTML = html.length
+    ? html.join("")
+    : '<tr><td colspan="6" class="empty-cell">ไม่มีข้อมูล</td></tr>';
+  $("logCount").textContent = matches ? `${html.length}/${matches}` : "";
+  const rest = matches - html.length;
+  moreBtn.hidden = rest <= 0;
+  moreBtn.textContent = `ดูเพิ่มอีก ${rest.toLocaleString()} แถว`;
+}
+
 function scheduleRender() {
   clearTimeout(renderTimer);
-  renderTimer = setTimeout(renderAll, 120);
+  renderTimer = setTimeout(() => renderAll(true), 120);
 }
 
 $("selectedDate").addEventListener("change", (e) => {
@@ -524,56 +497,36 @@ $("selectedDate").addEventListener("change", (e) => {
   $(id).addEventListener("change", scheduleRender);
 });
 
-$("sensorCards").addEventListener("click", (e) => {
-  const card = e.target.closest(".group-card[data-group]");
-  if (!card) return;
-  e.preventDefault();
-  const group = sensorGroups.find((item) => item.key === card.dataset.group);
-  if (!group) return;
-  selectedGroup = group.key;
+$("groupTabs").addEventListener("click", (e) => {
+  if (!e.target.classList.contains("tab-btn")) return;
+  document.querySelectorAll("#groupTabs .tab-btn").forEach((b) => b.classList.remove("active"));
+  e.target.classList.add("active");
+  selectedGroup = e.target.dataset.group;
   selectedSensor = "ALL";
-  activeView = "graphs";
-  renderAll();
-  window.scrollTo({ top: 0, behavior: "smooth" });
-});
-
-$("overviewGroupTabs").addEventListener("click", (e) => {
-  const button = e.target.closest(".group-tab");
-  if (!button) return;
-  overviewGroup = button.dataset.group;
-  renderGroupTabs();
+  logLimit = LOG_PAGE_SIZE;
+  renderSensorSelect();
+  renderCards();
+  renderChart();
   renderSummaryTable();
+  renderLogTable();
 });
 
-$("graphGroupTabs").addEventListener("click", (e) => {
-  const button = e.target.closest(".group-tab");
-  if (!button) return;
-  selectedGroup = button.dataset.group === "ALL" ? "" : button.dataset.group;
-  selectedSensor = "ALL";
-  renderAll();
+$("sensorSelect").addEventListener("change", (e) => {
+  selectedSensor = e.target.value;
+  logLimit = LOG_PAGE_SIZE;
+  renderCards();
+  renderChart();
+  renderSummaryTable();
+  renderLogTable();
 });
 
-$("graphSensorTabs").addEventListener("click", (e) => {
-  const button = e.target.closest(".group-tab");
-  if (!button) return;
-  selectedSensor = button.dataset.code;
-  renderAll();
-});
-
-document.querySelector(".main-nav").addEventListener("click", (e) => {
-  const link = e.target.closest("a[data-view]");
-  if (!link) return;
-  e.preventDefault();
-  activeView = link.dataset.view;
-  if (activeView === "graphs" && !selectedGroup) {
-    selectedGroup = sensorGroups[0]?.key || "";
-    selectedSensor = "ALL";
-  }
-  renderAll();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+$("logMore").addEventListener("click", () => {
+  logLimit += LOG_PAGE_SIZE;
+  renderLogTable();
 });
 
 populateTimeInputs();
+renderSensorSelect();
 fetchLogs();
 setInterval(() => {
   if (!document.hidden) fetchLogs();
