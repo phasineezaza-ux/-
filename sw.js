@@ -1,9 +1,9 @@
-const CACHE_NAME = "ovensense-v1";
+const CACHE_NAME = "ovensense-v2";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
-  "./css/style.css",
-  "./js/script.js",
+  "./style.css",
+  "./script.js",
   "./manifest.json"
 ];
 
