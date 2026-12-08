@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0f62fe" />
-  <title>OvenSense — ติดตามอุณหภูมิห้องอบ</title>
+  <title>ระบบวัดอุณหภูมิห้องอบแบบเรียลไทม์ (Line 1 - Machine 1)</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="stylesheet" href="style.css" />
@@ -13,84 +13,102 @@
 <body>
   <header class="topbar">
     <div>
-      <h1>อุณหภูมิห้องอบ</h1>
-      <p class="subtitle">เป้าหมาย <strong>90.0 °C</strong> (กรอบ 89.5 – 90.5 °C) · เซ็นเซอร์ T111–T144</p>
+      <h1>ระบบวัดอุณหภูมิห้องอบแบบเรียลไทม์</h1>
+      <p class="subtitle">สายการผลิต 1 เครื่องที่ 1 (Line 1 - Machine 1) | ค่าเป้าหมาย (Set): <strong>90.0 °C</strong> (ช่วงยอมรับ: 89.5 – 90.5 °C)</p>
     </div>
     <div class="header-actions">
       <span id="syncStatus" class="badge-sync">พร้อมใช้งาน</span>
-      <span id="lastUpdate" class="badge-time">--:--:--</span>
-      <button id="btnPrint" class="btn-outline" onclick="window.print()">พิมพ์ Audit</button>
+      <span id="lastUpdate" class="badge-time">อัปเดตล่าสุด: --:--:--</span>
+      <button id="btnPrint" class="btn-outline" onclick="window.print()">พิมพ์รายงาน (Audit)</button>
     </div>
   </header>
 
   <main class="container">
-    <section class="card control-panel">
+    <!-- การ์ดแสดงค่าล่าสุด -->
+    <section class="sensor-grid" id="sensorCards"></section>
+
+    <!-- เลือกวันและช่วงเวลาที่ต้องการดู -->
+    <section class="card range-card">
       <div class="range-row">
         <label class="range-field">
           <span class="range-label">วันที่</span>
           <input type="date" id="selectedDate" />
         </label>
         <label class="range-field">
-          <span class="range-label">ตั้งแต่</span>
+          <span class="range-label">เวลาเริ่ม</span>
           <span class="ampm-range">
             <select id="fromHour" aria-label="ชั่วโมงเริ่ม"></select>
             <select id="fromMinute" aria-label="นาทีเริ่ม"></select>
           </span>
+          <input type="hidden" id="fromTime" value="01:00" />
         </label>
         <label class="range-field">
-          <span class="range-label">ถึง</span>
+          <span class="range-label">เวลาสิ้นสุด</span>
           <span class="ampm-range">
             <select id="toHour" aria-label="ชั่วโมงสิ้นสุด"></select>
             <select id="toMinute" aria-label="นาทีสิ้นสุด"></select>
           </span>
         </label>
       </div>
+      <p id="rangeSummary" class="range-summary" aria-live="polite"></p>
+    </section>
 
-      <div class="filter-row">
-        <div class="tab-group" id="groupTabs">
-          <button class="tab-btn active" data-group="ALL">ทั้งหมด</button>
-          <button class="tab-btn" data-group="T11">T11x</button>
-          <button class="tab-btn" data-group="T12">T12x</button>
-          <button class="tab-btn" data-group="T13">T13x</button>
-          <button class="tab-btn" data-group="T14">T14x</button>
-        </div>
-
-        <label class="range-field">
-          <span class="range-label">จุดวัด</span>
-          <select id="sensorSelect"></select>
-        </label>
-
-        <p id="rangeSummary" class="range-summary" aria-live="polite"></p>
+    <!-- แถบเลือกดูรายเซ็นเซอร์ / กลุ่ม -->
+    <section class="filter-bar">
+      <span class="filter-label">เลือกดูจุดวัด (TempCode):</span>
+      <div class="tab-group" id="sensorTabs">
+        <button class="tab-btn active" data-code="ALL">ทั้งหมด (T111–T144)</button>
+        <button class="tab-btn" data-code="GROUP_T11">T111–T114</button>
+        <button class="tab-btn" data-code="GROUP_T12">T121–T124</button>
+        <button class="tab-btn" data-code="GROUP_T13">T131–T134</button>
+        <button class="tab-btn" data-code="GROUP_T14">T141–T144</button>
+        <button class="tab-btn" data-code="T111">T111</button>
+        <button class="tab-btn" data-code="T112">T112</button>
+        <button class="tab-btn" data-code="T113">T113</button>
+        <button class="tab-btn" data-code="T114">T114</button>
+        <button class="tab-btn" data-code="T121">T121</button>
+        <button class="tab-btn" data-code="T122">T122</button>
+        <button class="tab-btn" data-code="T123">T123</button>
+        <button class="tab-btn" data-code="T124">T124</button>
+        <button class="tab-btn" data-code="T131">T131</button>
+        <button class="tab-btn" data-code="T132">T132</button>
+        <button class="tab-btn" data-code="T133">T133</button>
+        <button class="tab-btn" data-code="T134">T134</button>
+        <button class="tab-btn" data-code="T141">T141</button>
+        <button class="tab-btn" data-code="T142">T142</button>
+        <button class="tab-btn" data-code="T143">T143</button>
+        <button class="tab-btn" data-code="T144">T144</button>
       </div>
     </section>
 
-    <section class="sensor-grid" id="sensorCards"></section>
-
+    <!-- กราฟแสดงแนวโน้มและเส้นขอบเขต -->
     <section class="card chart-section">
       <div class="card-header">
-        <h2>กราฟอุณหภูมิ (°C)</h2>
+        <h2>กราฟแนวโน้มอุณหภูมิ (Actual vs Set &amp; Upper/Lower Limit)</h2>
       </div>
-      <div id="noDataNote" class="no-data-note" hidden>ไม่มีข้อมูลในช่วงเวลาที่เลือก</div>
+      <div class="legend-note chart-legend">เส้นประแดง: 90.5 °C (Upper) | เส้นเขียว: 90.0 °C (Set) | เส้นประส้ม: 89.5 °C (Lower)</div>
+      <div id="noDataNote" class="no-data-note" hidden>ไม่มีข้อมูลในช่วงที่เลือก</div>
       <div class="chart-wrapper" id="chartWrapper">
         <canvas id="tempChart"></canvas>
       </div>
     </section>
 
+    <!-- ตารางสรุปค่าเฉลี่ยสำหรับ Audit และประวัติล่าสุด -->
     <section class="bottom-grid">
       <div class="card">
         <div class="card-header">
-          <h2>สรุปผล Audit</h2>
+          <h2>สรุปผลประจำรอบ (สำหรับรายงาน Audit)</h2>
         </div>
         <div class="table-scroll">
           <table class="data-table">
             <thead>
               <tr>
-                <th>จุดวัด</th>
-                <th>เป้า</th>
-                <th>เฉลี่ย</th>
-                <th>ต่ำสุด</th>
-                <th>สูงสุด</th>
-                <th>สถานะ</th>
+                <th>TempCode</th>
+                <th>ค่าเป้าหมาย (Set)</th>
+                <th>ค่าเฉลี่ย (Avg)</th>
+                <th>ต่ำสุด (Min)</th>
+                <th>สูงสุด (Max)</th>
+                <th>สถานะภาพรวม</th>
               </tr>
             </thead>
             <tbody id="summaryTableBody"></tbody>
@@ -100,19 +118,19 @@
 
       <div class="card">
         <div class="card-header">
-          <h2>บันทึกข้อมูล</h2>
+          <h2>บันทึกข้อมูล (DataLog)</h2>
           <span id="logCount" class="legend-note"></span>
         </div>
         <div class="table-scroll">
           <table class="data-table">
             <thead>
               <tr>
-                <th>วันที่</th>
-                <th>เวลา</th>
-                <th>จุดวัด</th>
-                <th>ค่า</th>
-                <th>หน่วย</th>
-                <th>สถานะ</th>
+                <th>Date</th>
+                <th>Time</th>
+                <th>TempCode</th>
+                <th>Value</th>
+                <th>Unit</th>
+                <th>Status</th>
               </tr>
             </thead>
             <tbody id="logTableBody"></tbody>
@@ -134,4 +152,4 @@
     }
   </script>
 </body>
-</html>
+</html>[cite: 17]
