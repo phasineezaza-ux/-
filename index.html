@@ -4,19 +4,18 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0f62fe" />
-  <!-- 1. เพิ่มตรงนี้ (รองรับ iOS + ผูก manifest) -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <link rel="manifest" href="./manifest.json" />
+  <link rel="manifest" href="manifest.json" />
   <title>OvenSense — ติดตามอุณหภูมิห้องอบ</title>
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="css/style.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-main">
       <h1 id="pageTitle">อุณหภูมิห้องอบ</h1>
-      <p class="subtitle">Line 1 - Machine 1 · เป้าหมาย <strong>90.0 °C</strong> (กรอบ 89.5 – 90.5 °C)</p>
+      <p class="subtitle">เป้าหมาย <strong>90.0 °C</strong> (กรอบ 89.5 – 90.5 °C)</p>
       <nav class="main-nav" aria-label="เมนูหลัก">
         <a class="active" href="#overviewView" data-view="overview">ภาพรวม</a>
         <a href="#graphView" data-view="graphs">กราฟ</a>
@@ -103,9 +102,7 @@
     </section>
   </main>
 
-  <script src="./script.js"></script>
-
-  <!-- 2. เพิ่มตรงนี้ (ถัดจาก script.js ก่อนปิด body) -->
+  <script src="js/script.js"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
