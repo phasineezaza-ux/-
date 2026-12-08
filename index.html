@@ -4,22 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0f62fe" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <link rel="manifest" href="manifest.json" />
   <title>OvenSense — ติดตามอุณหภูมิห้องอบ</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="stylesheet" href="style.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="topbar-main">
-      <h1 id="pageTitle">อุณหภูมิห้องอบ</h1>
-      <p class="subtitle">เป้าหมาย <strong>90.0 °C</strong> (กรอบ 89.5 – 90.5 °C)</p>
-      <nav class="main-nav" aria-label="เมนูหลัก">
-        <a class="active" href="#overviewView" data-view="overview">ภาพรวม</a>
-        <a href="#graphView" data-view="graphs">กราฟ</a>
-      </nav>
+    <div>
+      <h1>อุณหภูมิห้องอบ</h1>
+      <p class="subtitle">เป้าหมาย <strong>90.0 °C</strong> (กรอบ 89.5 – 90.5 °C) · เซ็นเซอร์ T111–T144</p>
     </div>
     <div class="header-actions">
       <span id="syncStatus" class="badge-sync">พร้อมใช้งาน</span>
@@ -29,18 +24,65 @@
   </header>
 
   <main class="container">
-    <section id="overviewView" class="page-view">
-      <section id="overviewSection" aria-label="ค่าปัจจุบัน">
-        <div id="sensorCards" class="sensor-grid"></div>
-      </section>
+    <section class="card control-panel">
+      <div class="range-row">
+        <label class="range-field">
+          <span class="range-label">วันที่</span>
+          <input type="date" id="selectedDate" />
+        </label>
+        <label class="range-field">
+          <span class="range-label">ตั้งแต่</span>
+          <span class="ampm-range">
+            <select id="fromHour" aria-label="ชั่วโมงเริ่ม"></select>
+            <select id="fromMinute" aria-label="นาทีเริ่ม"></select>
+          </span>
+        </label>
+        <label class="range-field">
+          <span class="range-label">ถึง</span>
+          <span class="ampm-range">
+            <select id="toHour" aria-label="ชั่วโมงสิ้นสุด"></select>
+            <select id="toMinute" aria-label="นาทีสิ้นสุด"></select>
+          </span>
+        </label>
+      </div>
 
-      <section class="card audit-overview">
-        <div class="card-header audit-header">
+      <div class="filter-row">
+        <div class="tab-group" id="groupTabs">
+          <button class="tab-btn active" data-group="ALL">ทั้งหมด</button>
+          <button class="tab-btn" data-group="T11">T11x</button>
+          <button class="tab-btn" data-group="T12">T12x</button>
+          <button class="tab-btn" data-group="T13">T13x</button>
+          <button class="tab-btn" data-group="T14">T14x</button>
+        </div>
+
+        <label class="range-field">
+          <span class="range-label">จุดวัด</span>
+          <select id="sensorSelect"></select>
+        </label>
+
+        <p id="rangeSummary" class="range-summary" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="sensor-grid" id="sensorCards"></section>
+
+    <section class="card chart-section">
+      <div class="card-header">
+        <h2>กราฟอุณหภูมิ (°C)</h2>
+      </div>
+      <div id="noDataNote" class="no-data-note" hidden>ไม่มีข้อมูลในช่วงเวลาที่เลือก</div>
+      <div class="chart-wrapper" id="chartWrapper">
+        <canvas id="tempChart"></canvas>
+      </div>
+    </section>
+
+    <section class="bottom-grid">
+      <div class="card">
+        <div class="card-header">
           <h2>สรุปผล Audit</h2>
-          <div id="overviewGroupTabs" class="group-tabs" role="tablist" aria-label="เลือกกลุ่มจุดวัด"></div>
         </div>
         <div class="table-scroll">
-          <table class="data-table summary-table">
+          <table class="data-table">
             <thead>
               <tr>
                 <th>จุดวัด</th>
@@ -48,66 +90,45 @@
                 <th>เฉลี่ย</th>
                 <th>ต่ำสุด</th>
                 <th>สูงสุด</th>
-                <th>ผล</th>
+                <th>สถานะ</th>
               </tr>
             </thead>
             <tbody id="summaryTableBody"></tbody>
           </table>
         </div>
-        <p class="audit-footnote">ตัวเลขจากระบบของคุณ</p>
-      </section>
-    </section>
+      </div>
 
-    <section id="graphView" class="page-view" hidden>
-      <section class="card control-panel">
-        <div class="range-row">
-          <label class="range-field">
-            <span class="range-label">วันที่</span>
-            <input type="date" id="selectedDate" />
-          </label>
-          <label class="range-field">
-            <span class="range-label">ตั้งแต่</span>
-            <span class="ampm-range">
-              <select id="fromHour" aria-label="ชั่วโมงเริ่ม"></select>
-              <select id="fromMinute" aria-label="นาทีเริ่ม"></select>
-            </span>
-          </label>
-          <label class="range-field">
-            <span class="range-label">ถึง</span>
-            <span class="ampm-range">
-              <select id="toHour" aria-label="ชั่วโมงสิ้นสุด"></select>
-              <select id="toMinute" aria-label="นาทีสิ้นสุด"></select>
-            </span>
-          </label>
+      <div class="card">
+        <div class="card-header">
+          <h2>บันทึกข้อมูล</h2>
+          <span id="logCount" class="legend-note"></span>
         </div>
-
-        <div class="graph-filters">
-          <div class="graph-filter-row">
-            <span class="range-label">กลุ่ม</span>
-            <div id="graphGroupTabs" class="group-tabs" role="tablist" aria-label="เลือกกลุ่ม"></div>
-          </div>
-          <div class="graph-filter-row">
-            <span class="range-label">จุดวัด</span>
-            <div id="graphSensorTabs" class="group-tabs" role="tablist" aria-label="เลือกจุดวัด"></div>
-          </div>
-          <p id="rangeSummary" class="range-summary" aria-live="polite"></p>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>วันที่</th>
+                <th>เวลา</th>
+                <th>จุดวัด</th>
+                <th>ค่า</th>
+                <th>หน่วย</th>
+                <th>สถานะ</th>
+              </tr>
+            </thead>
+            <tbody id="logTableBody"></tbody>
+          </table>
         </div>
-      </section>
-
-      <p class="graph-legend-note">เส้นน้ำเงิน = ค่าที่วัด · เส้นเขียว = เป้า · เส้นประ = ขอบบน/ล่าง</p>
-      <section class="chart-section" id="graphsSection" aria-label="กราฟอุณหภูมิ">
-        <div id="noDataNote" class="no-data-note" hidden>ไม่มีข้อมูลในช่วงเวลาที่เลือก</div>
-        <div class="chart-grid" id="chartGrid"></div>
-      </section>
+        <button id="logMore" type="button" class="btn-outline btn-more" hidden></button>
+      </div>
     </section>
   </main>
 
-  <script src="js/script.js"></script>
+  <script src="script.js"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
         navigator.serviceWorker.register("./sw.js").catch((err) => {
-          console.error("SW registration failed:", err);
+          console.error("ลงทะเบียน Service Worker ไม่สำเร็จ:", err);
         });
       });
     }
