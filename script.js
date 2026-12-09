@@ -1,4 +1,4 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbzOBA9mcSagHYs-vfRofrS-apDXRKHoSGQ1cTV-dU7-OKymYPrThAeB37MWcvpCtO2v0A/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbxyMEf5UhpuOGJaY_ALm3ta-L0Mu055G-Cn0A08bFksCe-HdQBISycqdX_YacW4ERumlA/exec";
 
 const SET_TEMP = 90.0;
 const UPPER_LIMIT = 90.5;
